@@ -2785,6 +2785,44 @@ function capPintarModulo(w, u, c, mid){
   }
 }
 // ---- Admin: ver a todos y habilitar el módulo siguiente ----
+// Alban 1 dic 2026: en el panel admin, resultados de cada persona por módulo, tiempos (rango, inicio y fin) y lo que falta
+const capFm = s => s == null ? "—" : (s < 90 ? s + " s" : Math.max(1, Math.round(s / 60)) + " min");
+const capHr = d => { try{ return d.toLocaleTimeString("es-CO", {hour: "numeric", minute: "2-digit", hour12: true, timeZone: "America/Bogota"}); }catch(e){ return ""; } };
+function capResumenHTML(lista, P){
+  const rng = (a, f) => a.length ? (Math.min(...a) === Math.max(...a) ? f(a[0]) : f(Math.min(...a)) + " a " + f(Math.max(...a))) : "—";
+  const prom = a => a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null;
+  const nom = u => escH(u.nom), falt = {}, vel = [], todasNotas = [], todosSeg = []; let hechos = 0, pendT = 0;
+  const bloques = [];
+  ["SAN", "SST"].forEach(k => { const c = capCurso(k); if(!c) return;
+    const gente = lista.filter(u => capCursosDe(u).some(x => x.k === k));
+    c.mods.forEach((m, i) => {
+      const filas = gente.map(u => { const p = P[u.id] || {}, hh = capHab(p, k), st = capModSt(p, k, m.id) || {};
+        return {u, st, estado: st.ok ? "ok" : st.intentos ? "mal" : i <= hh ? "pend" : "bloq"}; });
+      if(!filas.some(f => f.estado !== "bloq")) return;
+      const ok = filas.filter(f => f.estado === "ok").sort((a, b) => b.st.nota - a.st.nota), mal = filas.filter(f => f.estado === "mal"), pend = filas.filter(f => f.estado === "pend"), bloq = filas.filter(f => f.estado === "bloq");
+      const notas = ok.map(f => f.st.nota), segs = ok.filter(f => f.st.seg != null).map(f => f.st.seg), cod = m.t.split(" · ")[0];
+      hechos += ok.length; notas.forEach(n => todasNotas.push(n)); segs.forEach(s => todosSeg.push(s));
+      mal.concat(pend).forEach(f => { (falt[f.u.nom] = falt[f.u.nom] || []).push(c.e + " " + cod + (f.estado === "mal" ? " (reprobado)" : "")); pendT++; });
+      ok.filter(f => f.st.seg != null).forEach(f => vel.push({n: f.u.nom, e: c.e, cod, seg: f.st.seg}));
+      const linea = f => { const st = f.st;
+        if(f.estado === "ok"){ const ini = st.ts && st.seg != null ? capHr(new Date(Date.parse(st.ts) - st.seg * 1000)) + " → " + capHr(new Date(st.ts)) : "";
+          return `<div style="padding:3px 0;">✅ <b>${nom(f.u)}</b> — ${st.nota} % · ${st.intentos} intento(s) · ${escH(st.fecha || "")}${st.seg != null ? ` · ⏱️ <b>${capFm(st.seg)}</b>${ini ? " (" + ini + ")" : ""}` : ` · <span style="color:${C.inkSoft};">sin tiempo guardado</span>`}${st.rep ? ` · 🔁 repaso ${st.rep.nota} %` : ""}${st.fallos && st.fallos.length ? `<div style="color:#B3261E;font-size:0.82rem;">Falló: ${st.fallos.map(escH).join(" · ")}</div>` : ""}</div>`; }
+        if(f.estado === "mal") return `<div style="padding:3px 0;">❌ <b>${nom(f.u)}</b> — ${st.ult} % · ${st.intentos} intento(s) · todavía no aprueba</div>`;
+        return `<div style="padding:3px 0;">⏳ <b>${nom(f.u)}</b> — habilitado, sin hacer${f.st.rep ? ` · 🔁 repaso ${f.st.rep.nota} %` : ""}</div>`; };
+      bloques.push(`<div style="border-top:1px solid ${C.line};padding:10px 0;font-size:0.9rem;"><b>${c.e} ${escH(m.t)}</b>
+        <div style="color:${C.inkSoft};margin:3px 0 6px;">✅ ${ok.length} aprobaron · ⏳ ${pend.length} sin hacer${mal.length ? " · ❌ " + mal.length + " reprobados" : ""}${bloq.length ? " · 🔒 " + bloq.length + " sin habilitar" : ""}<br>📊 Notas: <b>${rng(notas, x => x + " %")}</b>${notas.length ? " (promedio " + prom(notas) + " %)" : ""} · ⏱️ Tiempo: <b>${rng(segs, capFm)}</b>${segs.length ? " (promedio " + capFm(prom(segs)) + ")" : ""}</div>
+        ${ok.concat(mal, pend).map(linea).join("")}${bloq.length ? `<div style="color:${C.inkSoft};padding-top:3px;">🔒 Sin habilitar: ${bloq.map(f => nom(f.u)).join(", ")}</div>` : ""}</div>`); }); });
+  const nunca = lista.filter(u => { const p = P[u.id] || {}; return ["SAN", "SST"].every(k => !p[k] || !Object.values(p[k].mods || {}).some(x => x.intentos || x.rep)); });
+  vel.sort((a, b) => a.seg - b.seg);
+  const medalla = ["🥇", "🥈", "🥉"];
+  return `<details open style="background:#fff;border:2px solid ${C.ink};border-radius:14px;padding:12px 14px;margin-top:14px;"><summary style="cursor:pointer;font-family:'Fraunces',serif;font-weight:700;font-size:1.2rem;">📊 Resultados y tiempos de todos</summary>
+    <div style="margin-top:8px;font-size:0.92rem;line-height:1.5;">✅ <b>${hechos}</b> módulos aprobados · ⏳ <b>${pendT}</b> pendientes<br>📊 Notas de todos: <b>${rng(todasNotas, x => x + " %")}</b>${todasNotas.length ? " (promedio " + prom(todasNotas) + " %)" : ""}<br>⏱️ Tiempos de todos: <b>${rng(todosSeg, capFm)}</b>${todosSeg.length ? " (promedio " + capFm(prom(todosSeg)) + ")" : " — el tiempo se guarda desde el 27 nov; los módulos anteriores no lo tienen"}</div>
+    ${vel.length ? `<div style="margin-top:10px;font-weight:700;">⚡ Quién fue más rápido</div>${vel.map((v, i) => `<div style="font-size:0.9rem;padding:2px 0;">${medalla[i] || (i + 1) + "."} ${escH(v.n)} — ${v.e} ${escH(v.cod)} · ${capFm(v.seg)}</div>`).join("")}` : ""}
+    <div style="margin-top:10px;font-weight:700;">⏳ Lo que falta</div>
+    ${Object.keys(falt).length ? Object.keys(falt).map(n => `<div style="font-size:0.9rem;padding:2px 0;"><b>${escH(n)}</b>: ${falt[n].map(escH).join(", ")}</div>`).join("") : `<div style="font-size:0.9rem;color:${C.inkSoft};">Nada pendiente en lo habilitado.</div>`}
+    ${nunca.length ? `<div style="font-size:0.9rem;padding:4px 0;color:#B3261E;">🚫 <b>Todavía no han empezado nada:</b> ${nunca.map(nom).join(", ")}</div>` : ""}
+    <div style="margin-top:10px;font-weight:700;">📋 Detalle por módulo</div>${bloques.join("")}</details>`;
+}
 async function capAdmin(w){
   const lista = usrLista().filter(u=>usrCod(u));
   w.innerHTML = `${capVolverBtn("Inicio")}<h2 style="font-family:'Fraunces',serif;font-weight:700;font-size:1.6rem;margin:14px 0 4px;">🎓 Evaluación · Admin</h2>
@@ -2802,7 +2840,7 @@ async function capAdmin(w){
   w.querySelector(".ca-todos").onclick = async () => { if(!listos.length) return; if(!confirm(`¿Habilitar el siguiente módulo a ${listos.length}?`)) return;
     for(const [u, c] of listos){ const p = JSON.parse(JSON.stringify(P[u.id] || {})); p[c.k] = p[c.k] || {hab: 0, mods: {}}; p[c.k].hab = capHab(p, c.k) + 1; p[c.k].hfe = hoyISO(); P[u.id] = p; await capGuardar(u.id, p); }
     capAdmin(w); };
-  L.innerHTML = lista.map(u => { const p = P[u.id] || {}, nueva = capEsNueva(u, p), bloq = nueva && !p.libre && capEsManipulador(u) && !(capModSt(p, "SAN", "S0") || {}).ok;
+  L.innerHTML = capResumenHTML(lista, P) + lista.map(u => { const p = P[u.id] || {}, nueva = capEsNueva(u, p), bloq = nueva && !p.libre && capEsManipulador(u) && !(capModSt(p, "SAN", "S0") || {}).ok;
     return `<div style="background:${C.paper};border:1.5px solid ${bloq ? "#B3261E" : C.line};border-radius:14px;padding:12px 14px;margin-bottom:10px;">
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><b style="font-size:1.05rem;flex:1;">${escH(u.nom)}</b><span style="font-size:0.8rem;color:${C.inkSoft};">${escH(u.puesto || "")}</span>
         ${nueva ? `<span style="font-size:0.78rem;font-weight:700;color:${bloq ? "#B3261E" : "#2E7D4F"};">🆕 ${bloq ? "bloqueada hasta el Módulo 0" : "nueva"}</span>` : ""}</div>
@@ -2822,7 +2860,7 @@ async function capAdmin(w){
     const md = capaModal(`<div style="text-align:left;"><div style="font-family:'Fraunces',serif;font-weight:700;font-size:1.2rem;">${c.e} ${escH(u.nom)} · ${escH(c.t)}</div>
       ${c.mods.map((m, i) => { const st = capModSt(p, k, m.id) || {};
         return `<div style="border-top:1px solid ${C.line};padding:8px 0;font-size:0.9rem;"><b>${escH(m.t)}</b> ${i <= h ? "" : "🔒"}<br>
-          ${st.intentos ? `${st.ok ? "✅" : "❌"} ${st.nota} % · ${st.intentos} intento(s) · ${escH(st.fecha || "")}${st.fallos && st.fallos.length ? `<div style="color:#B3261E;font-size:0.84rem;margin-top:3px;">Falló: ${st.fallos.map(escH).join(" · ")}</div>` : ""}` : `<span style="color:${C.inkSoft};">${i <= h ? "Habilitado, sin hacer" : "No habilitado"}</span>`}
+          ${st.intentos ? `${st.ok ? "✅" : "❌"} ${st.nota} % · ${st.intentos} intento(s) · ${escH(st.fecha || "")}${st.seg != null ? " · ⏱️ " + capFm(st.seg) : ""}${st.fallos && st.fallos.length ? `<div style="color:#B3261E;font-size:0.84rem;margin-top:3px;">Falló: ${st.fallos.map(escH).join(" · ")}</div>` : ""}` : `<span style="color:${C.inkSoft};">${i <= h ? "Habilitado, sin hacer" : "No habilitado"}</span>`}
           ${st.rep ? `<div style="font-size:0.84rem;color:${C.inkSoft};">🔁 Repaso: ${st.rep.nota} %</div>` : ""}</div>`; }).join("")}</div>
       <button type="button" class="cm-x" style="margin-top:12px;font-family:'Work Sans',sans-serif;font-size:1rem;font-weight:700;background:${C.ink};color:#fff;border:none;border-radius:12px;padding:11px 22px;cursor:pointer;">Cerrar</button>`, c.col);
     md.querySelector(".cm-x").onclick = () => md.remove(); });
