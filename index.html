@@ -711,7 +711,7 @@ const FORMULA_DEFS = [
     recipe: {"per":1030,"of":"total","steps":[]}
   },
   {
-    id: "Masa de pizza (La Marzzana)", code: "SE-MASA-PIZZA", group: "Marzzana", unit: "bolas", tambien: ["Panaderia"],   // Alban 7 dic: se elige cuántas bolas, no cuántas fórmulas
+    id: "Masa de pizza (La Marzzana)", code: "SE-MASA-PIZZA", group: "Marzzana", unit: "bolas", tambien: ["Panaderia"], registro: true,   // Alban 7 dic: se elige cuántas bolas, no cuántas fórmulas
     channels: { total: [] }, outputs: [],
     ajustable: {min: 1, max: 200, paso: 1, pregunta: "¿Cuántas bolas de masa vas a hacer?"},
     note: "Cada bola de masa pesa 330 g. La fórmula base rinde 20 bolas (6.600 g) y se calcula sola para las bolas que escribas. Hidratación 64 %, sal 3 %.",
@@ -3501,6 +3501,41 @@ async function batGuardarConteos(){
   render();
   setTimeout(()=>{ BAT_MSG = ""; }, 8000);
 }
+// Alban 7 dic: registro simple de lo que se hizo (sin stock): el operador anota cuántas bolas/unidades salieron
+async function regHechoPush(def, q){
+  const ref = DB.doc("formulas/" + def.code);
+  const snap = await ref.get();
+  const l = ((snap.exists && snap.data().lotes) || []).slice();
+  l.push({fecha: hoyISO(), ts: new Date().toISOString(), cantidad: q, formula: def.id, sinStock: true});
+  await ref.set({lotes: l.slice(-300)});
+}
+async function regHechoUndo(def){
+  const ref = DB.doc("formulas/" + def.code);
+  const snap = await ref.get();
+  const l = ((snap.exists && snap.data().lotes) || []).slice();
+  l.pop();
+  await ref.set({lotes: l});
+}
+function regHechoEl(def, el){
+  const hoy = hoyISO(), unit = def.unit || "unid";
+  const ent = (LOTES[def.code] || []).filter(e => e.fecha === hoy);
+  const tot = ent.reduce((t, e) => t + (+e.cantidad || 0), 0);
+  const n = FORM_N[def.id] || ajBase(def);
+  el.setAttribute("style", `padding:14px 16px;border-top:1px solid ${C.line};background:${C.paper};`);
+  el.innerHTML = `<div style="font-size:0.95rem;font-weight:700;">✅ Cuando termines: ¿cuántas ${escH(unit)} hiciste?</div>
+    <div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap;">
+      <input type="number" inputmode="numeric" min="0" ${DB ? "" : "disabled"} value="${n}" onclick="event.stopPropagation()" style="width:96px;box-sizing:border-box;font-family:'IBM Plex Mono',monospace;font-size:1.4rem;font-weight:600;text-align:center;padding:10px 4px;border:2px solid ${C.accent};border-radius:12px;background:#fff;color:${C.ink};color-scheme:light;">
+      <button type="button" class="rh-ok" ${DB ? "" : "disabled"} style="flex:1;min-width:160px;font-family:'Work Sans',sans-serif;font-size:1rem;font-weight:700;padding:14px;border-radius:12px;border:none;background:${C.accent};color:#fff;cursor:${DB ? "pointer" : "not-allowed"};opacity:${DB ? 1 : .45};">✅ Guardar lo que hice</button>
+    </div>
+    ${ent.length ? `<div style="margin-top:10px;font-size:0.86rem;">Hoy se registraron: <b>${fmtN(tot)} ${escH(unit)}</b> <button type="button" class="rh-undo" style="font-size:0.74rem;background:none;border:none;color:${C.inkSoft};text-decoration:underline;cursor:pointer;font-family:'Work Sans',sans-serif;">deshacer el último</button></div>` : ""}
+    ${!DB ? `<div style="margin-top:10px;font-size:0.8rem;color:#8A5A00;">En esta página todavía no se puede guardar. Por ahora es solo de consulta.</div>` : ""}`;
+  const inp = el.querySelector("input");
+  inp.onclick = e => e.stopPropagation();
+  const ok = el.querySelector(".rh-ok");
+  if(ok) ok.onclick = async e => { e.stopPropagation(); const q = numAj(inp.value); if(!DB || !(q > 0)) return; try{ await regHechoPush(def, q); }catch(err){ console.warn("No se pudo guardar:", err); } render(); };
+  const un = el.querySelector(".rh-undo");
+  if(un) un.onclick = async e => { e.stopPropagation(); if(!DB) return; try{ await regHechoUndo(def); }catch(err){ console.warn("No se pudo deshacer:", err); } render(); };
+}
 async function batDeshacer(n){
   if(!DB) return;
   try{
@@ -3965,7 +4000,7 @@ function ensSeccionEl(){
     const grupos = {por_ensayar: [], por_aprobar: [], confirmada: []};
     const qw = ensPalabras(ENS_Q);
     (qw.length ? lista.filter(f => ensCoincide(f, qw)) : lista).forEach(f => (grupos[ensEstado(f)] || grupos.por_ensayar).push(f));
-    const k = areas.join("|"); if(ENS_ABIERTO[k] == null) ENS_ABIERTO[k] = grupos.por_ensayar.length + grupos.confirmada.length > 0;
+    const k = areas.join("|"); if(ENS_ABIERTO[k] == null) ENS_ABIERTO[k] = false;   // Alban 7 dic: cerrado por defecto en cualquier categoría
     if(qw.length) ENS_ABIERTO[k] = true;
     const platos = lista.filter(f => f.tipo === "plato");
     const item = f => { const s = ENS_EST[f.code] || {}, est = ensEstado(f);
@@ -4542,7 +4577,6 @@ function renderFormulas(){
     <div id="form-none" style="display:none;color:${C.inkSoft};font-size:0.88rem;padding:16px 4px;font-style:italic;">Ninguna fórmula coincide.</div>`;
   main.appendChild(head);
   if(armadoVisible()) main.appendChild(armadoEl());   // Alban 11 nov: guía de armado
-  if(typeof ensSeccionEl === "function") main.appendChild(ensSeccionEl());   // Alban 5 nov: ensayos del recetario
   const cards = [];
 
   // Alban 27 nov: dentro de Dulcería / Topping & Cremas / Tortas, "Fórmulas" muestra solo las de esa categoría
@@ -4613,6 +4647,7 @@ function renderFormulas(){
         ${def.ajustable ? "" : formEscHTML(def)}
         <div class="f-tit" style="${def.ajustable ? "display:none;" : ""}padding:10px 16px 2px;font-size:0.72rem;text-transform:uppercase;letter-spacing:.05em;color:${C.inkSoft};font-weight:700;">Receta — ${esStock ? fmtN(def.stock.batch) + " " + (def.stock.unit || "g") : fmtN(def.recipe.per) + " " + unit}</div>
         <div class="f-pasos">${batPasosHTML(def, def.ajustable ? 1 : (FORM_K[def.id] || 1))}</div>
+        ${def.registro ? `<div class="f-reghecho"></div>` : ""}
         ${def.note ? `<div style="padding:14px 16px;border-top:1px solid ${C.line};">${notaHTML(def.note)}</div>` : ""}
         ${usaEn.length ? `<div style="padding:12px 16px;border-top:1px solid ${C.line};font-size:0.8rem;color:${C.inkSoft};line-height:1.6;">
           <div style="font-weight:700;text-transform:uppercase;letter-spacing:.05em;font-size:0.7rem;margin-bottom:4px;">Se usa en</div>
@@ -4672,12 +4707,14 @@ function renderFormulas(){
     }
     const br = card.querySelector(".bat-reg");
     if(br) br.appendChild(batRegistroEl(def, PALETTE[def.group] || PALETTE.ALL));
+    const rh = card.querySelector(".f-reghecho"); if(rh) regHechoEl(def, rh);
     const bs = card.querySelector(".ir-stock");
     if(bs) bs.onclick = (e)=>{ e.stopPropagation(); activeCat = "STOCK"; render(); window.scrollTo(0,0); };
     main.appendChild(card);
     cards.push(card);
   });
 
+  if(typeof ensSeccionEl === "function") main.appendChild(ensSeccionEl());   // Alban 5 nov: ensayos del recetario · 7 dic: va al FINAL de la lista y cerrado por defecto
   const q = document.getElementById("form-q"), none = document.getElementById("form-none");
   const filtrar = ()=>{
     const words = normTxt(FORM_Q).split(/\s+/).filter(Boolean);
